@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ko">
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
@@ -89,6 +89,69 @@ body {
 	text-align: center;
 	z-index: 1;
 }
+		/* ── 원소 전술 체스: 한글 로딩 안내 ── */
+#status-progress {
+	bottom: auto;
+	width: min(60%, 420px);
+	height: 10px;
+	accent-color: #f0b84a;
+}
+#status-text {
+	display: none;
+	margin-top: 14px;
+	color: #f3d58c;
+	font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+	font-size: 17px;
+	text-align: center;
+	line-height: 1.6;
+}
+#status-text small {
+	color: #b9a7d8;
+	font-size: 13px;
+}
+#status-spin {
+	display: none;
+	width: 34px;
+	height: 34px;
+	margin-bottom: 16px;
+	border: 4px solid rgba(240, 184, 74, 0.25);
+	border-top-color: #f0b84a;
+	border-radius: 50%;
+	animation: ec-spin 0.9s linear infinite;
+}
+@keyframes ec-spin { to { transform: rotate(360deg); } }
+/* 게임이 판을 짓느라 잠깐 멈출 때 띄우는 표시. 게임(캔버스)이 멈춰도 CSS 애니메이션은 브라우저가 돌린다 */
+#ec-busy {
+	position: fixed;
+	left: 50%;
+	top: 50%;
+	transform: translate(-50%, -50%);
+	display: none;
+	flex-direction: column;
+	align-items: center;
+	padding: 18px 26px;
+	border-radius: 12px;
+	background: rgba(8, 6, 20, 0.82);
+	border: 1px solid rgba(240, 184, 74, 0.5);
+	color: #f3d58c;
+	font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+	font-size: 17px;
+	text-align: center;
+	line-height: 1.6;
+	pointer-events: none;
+	z-index: 5;
+}
+#ec-busy small { color: #b9a7d8; font-size: 13px; }
+#ec-busy .spin {
+	width: 30px;
+	height: 30px;
+	margin-bottom: 12px;
+	border: 4px solid rgba(240, 184, 74, 0.25);
+	border-top-color: #f0b84a;
+	border-radius: 50%;
+	animation: ec-spin 0.9s linear infinite;
+	will-change: transform;
+}
 		</style>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -103,15 +166,29 @@ body {
 			Your browser does not support JavaScript.
 		</noscript>
 
+		<div id="ec-busy"><div class="spin"></div><div id="ec-busy-text"></div></div>
 		<div id="status">
 			<img id="status-splash" class="show-image--false fullsize--true use-filter--true" src="index.png" alt="">
+			<div id="status-spin"></div>
 			<progress id="status-progress"></progress>
+			<div id="status-text"></div>
 			<div id="status-notice"></div>
 		</div>
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4130880,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+// 게임(Run.web_busy)이 부른다: 판을 짓는 동안 돌아가는 표시를 띄우고 내린다
+window.ecBusy = function (on, text) {
+	const el = document.getElementById('ec-busy');
+	if (!el) {
+		return;
+	}
+	if (on) {
+		document.getElementById('ec-busy-text').innerHTML = text;
+	}
+	el.style.display = on ? 'flex' : 'none';
+};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4131968,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -194,24 +271,52 @@ const engine = new Engine(GODOT_CONFIG);
 			});
 		} else {
 			// Display the message as usual
-			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
-			displayFailureNotice(missingMsg + missing.join('\n'));
+			const missingMsg = '이 브라우저에서는 실행할 수 없습니다. PC 의 크롬이나 엣지로 열어 주세요.\n(없는 기능: ';
+			displayFailureNotice(missingMsg + missing.join(', ') + ')');
 		}
 	} else {
 		setStatusMode('progress');
+		// 한글 안내: 받는 동안은 % 와 MB, 다 받은 뒤 엔진을 준비하는 동안은 돌아가는 표시와 흐른 초
+		const statusText = document.getElementById('status-text');
+		const statusSpin = document.getElementById('status-spin');
+		statusText.style.display = 'block';
+		statusSpin.style.display = 'block';
+		const t0 = Date.now();
+		let pct = 0, cur = 0, tot = 0;
+		function drawStatus() {
+			const sec = Math.floor((Date.now() - t0) / 1000);
+			if (tot > 0 && cur < tot) {
+				statusText.innerHTML = '게임 파일 받는 중… <b>' + pct + '%</b><br><small>' + sec + '초 · 처음 한 번만 받습니다</small>';
+			} else if (tot > 0) {
+				statusText.innerHTML = '게임을 준비하는 중… <b>100%</b><br><small>멈춘 것이 아닙니다. 조금만 기다려 주세요 · ' + sec + '초</small>';
+			} else {
+				statusText.innerHTML = '불러오는 중…<br><small>' + sec + '초</small>';
+			}
+		}
+		drawStatus();
+		const statusTimer = setInterval(drawStatus, 250);
 		engine.startGame({
 			'onProgress': function (current, total) {
 				if (current > 0 && total > 0) {
 					statusProgress.value = current;
 					statusProgress.max = total;
+					cur = current;
+					tot = total;
+					pct = Math.min(100, Math.floor(current * 100 / total));
 				} else {
 					statusProgress.removeAttribute('value');
 					statusProgress.removeAttribute('max');
 				}
 			},
 		}).then(() => {
+			clearInterval(statusTimer);
 			setStatusMode('hidden');
-		}, displayFailureNotice);
+		}, (err) => {
+			clearInterval(statusTimer);
+			statusText.style.display = 'none';
+			statusSpin.style.display = 'none';
+			displayFailureNotice(err);
+		});
 	}
 }());
 		</script>
