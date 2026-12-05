@@ -91,6 +91,7 @@ body {
 }
 		/* ── 원소 전술 체스: 한글 로딩 안내 ── */
 #status-progress {
+	position: relative;    /* 기본 틀의 absolute 를 풀어 글자와 겹치지 않게 차례로 놓는다 */
 	bottom: auto;
 	width: min(60%, 420px);
 	height: 10px;
@@ -118,6 +119,7 @@ body {
 	border-top-color: #f0b84a;
 	border-radius: 50%;
 	animation: ec-spin 0.9s linear infinite;
+	will-change: transform;
 }
 @keyframes ec-spin { to { transform: rotate(360deg); } }
 /* 게임이 판을 짓느라 잠깐 멈출 때 띄우는 표시. 게임(캔버스)이 멈춰도 CSS 애니메이션은 브라우저가 돌린다 */
@@ -159,11 +161,11 @@ body {
 	</head>
 	<body>
 		<canvas id="canvas">
-			Your browser does not support the canvas tag.
+			이 브라우저는 게임 화면(canvas)을 지원하지 않습니다. PC 의 크롬·엣지로 열어 주세요.
 		</canvas>
 
 		<noscript>
-			Your browser does not support JavaScript.
+			자바스크립트가 꺼져 있어 게임을 켤 수 없습니다.
 		</noscript>
 
 		<div id="ec-busy"><div class="spin"></div><div id="ec-busy-text"></div></div>
@@ -188,9 +190,15 @@ window.ecBusy = function (on, text) {
 	}
 	el.style.display = on ? 'flex' : 'none';
 };
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4131968,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4133648,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
-const engine = new Engine(GODOT_CONFIG);
+// 게임 화면을 누른 뒤에도 새로고침(F5·Ctrl+R)과 브라우저 전체화면(F11)이 듣게, 게임보다 먼저 키를 가로채 브라우저에 맡긴다
+window.addEventListener('keydown', function (e) {
+	if (e.key === 'F5' || e.key === 'F11' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))) {
+		e.stopImmediatePropagation();
+	}
+}, true);
+const engine = (typeof Engine !== 'undefined') ? new Engine(GODOT_CONFIG) : null;
 
 (function () {
 	const statusOverlay = document.getElementById('status');
@@ -239,6 +247,19 @@ const engine = new Engine(GODOT_CONFIG);
 		initializing = false;
 	}
 
+	if (!engine) {
+		displayFailureNotice('게임 파일을 불러오지 못했습니다.\n인터넷 연결을 확인하고 새로고침(F5) 하거나, 최신 크롬·엣지로 열어 주세요.');
+		return;
+	}
+	// 받는 도중 연결이 끊기면 엔진이 오류를 알리지 않아 "받는 중 N%" 에 영원히 머물렀다
+	window.addEventListener('unhandledrejection', function (e) {
+		const r = e.reason;
+		const m = String((r && r.message) || r);
+		// 받기 실패만 잡는다. 다른 사소한 거부까지 잡으면 정상으로 켜진 게임을 안내 상자가 덮는다
+		if (initializing && /network|fetch/i.test(m)) {
+			displayFailureNotice('게임 파일을 받지 못했습니다.\n인터넷 연결을 확인하고 새로고침(F5) 해 주세요.\n(' + ((r && r.message) || String(r)) + ')');
+		}
+	});
 	const missing = Engine.getMissingFeatures({
 		threads: GODOT_THREADS_ENABLED,
 	});
@@ -272,7 +293,9 @@ const engine = new Engine(GODOT_CONFIG);
 		} else {
 			// Display the message as usual
 			const missingMsg = '이 브라우저에서는 실행할 수 없습니다. PC 의 크롬이나 엣지로 열어 주세요.\n(없는 기능: ';
-			displayFailureNotice(missingMsg + missing.join(', ') + ')');
+			displayFailureNotice((missing.join(' ').indexOf('WebGL') >= 0
+				? '그래픽 가속(WebGL 2)을 쓸 수 없어 실행할 수 없습니다.\n브라우저 설정 › 시스템 › \'가능한 경우 그래픽 가속 사용\' 을 켜고 다시 열어 주세요.\n(없는 기능: '
+				: missingMsg) + missing.join(', ') + ')');
 		}
 	} else {
 		setStatusMode('progress');
@@ -282,19 +305,28 @@ const engine = new Engine(GODOT_CONFIG);
 		statusText.style.display = 'block';
 		statusSpin.style.display = 'block';
 		const t0 = Date.now();
-		let pct = 0, cur = 0, tot = 0;
+		let pct = 0, cur = 0, tot = 0, lastMove = Date.now();
 		function drawStatus() {
 			const sec = Math.floor((Date.now() - t0) / 1000);
 			if (tot > 0 && cur < tot) {
 				statusText.innerHTML = '게임 파일 받는 중… <b>' + pct + '%</b><br><small>' + sec + '초 · 처음 한 번만 받습니다</small>';
 			} else if (tot > 0) {
-				statusText.innerHTML = '게임을 준비하는 중… <b>100%</b><br><small>멈춘 것이 아닙니다. 조금만 기다려 주세요 · ' + sec + '초</small>';
+				statusText.innerHTML = '게임을 준비하는 중… <b>100%</b><br><small>처음 열 때는 1분쯤 화면이 멈춘 듯 보일 수 있습니다. 멈춘 것이 아닙니다.<br>\'응답 없음\' 창이 뜨면 \'기다리기\' 를 눌러 주세요. 두 번째부터는 몇 초면 됩니다.</small>';
 			} else {
 				statusText.innerHTML = '불러오는 중…<br><small>' + sec + '초</small>';
 			}
 		}
 		drawStatus();
-		const statusTimer = setInterval(drawStatus, 250);
+		const statusTimer = setInterval(function () {
+			drawStatus();
+			// 받는 중인데 40초 동안 한 바이트도 안 늘면 끊긴 것으로 본다 (굳는 동안은 이 타이머 자체가 안 돈다)
+			if (initializing && !(tot > 0 && cur >= tot) && Date.now() - lastMove > 40000) {
+				clearInterval(statusTimer);
+				statusText.style.display = 'none';
+				statusSpin.style.display = 'none';
+				displayFailureNotice('게임 파일 받기가 멈췄습니다.\n인터넷 연결을 확인하고 새로고침(F5) 해 주세요.');
+			}
+		}, 250);
 		engine.startGame({
 			'onProgress': function (current, total) {
 				if (current > 0 && total > 0) {
@@ -303,6 +335,10 @@ const engine = new Engine(GODOT_CONFIG);
 					cur = current;
 					tot = total;
 					pct = Math.min(100, Math.floor(current * 100 / total));
+					if (current >= total) {
+						drawStatus();
+					}
+					lastMove = Date.now();
 				} else {
 					statusProgress.removeAttribute('value');
 					statusProgress.removeAttribute('max');
@@ -315,7 +351,8 @@ const engine = new Engine(GODOT_CONFIG);
 			clearInterval(statusTimer);
 			statusText.style.display = 'none';
 			statusSpin.style.display = 'none';
-			displayFailureNotice(err);
+			const em = (err instanceof Error) ? err.message : String(err);
+			displayFailureNotice('게임을 켜지 못했습니다. 새로고침(F5)하거나 PC 의 크롬·엣지로 열어 주세요.\n(' + em + ')');
 		});
 	}
 }());
